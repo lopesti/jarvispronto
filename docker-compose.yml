@@ -40,6 +40,9 @@ services:
     environment:
       NODE_ENV: production
       ENABLE_INTERNAL_ROUTES: "1"
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       PORT: 3000
       TRUST_PROXY: "1"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env}
@@ -77,6 +80,9 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env}
       PGHOST: postgres
       PGPORT: 5432
@@ -162,6 +168,9 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       JARVIS_INTERNAL_URL: http://api:3000/internal
       PORT: 4000
     ports:

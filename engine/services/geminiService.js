@@ -42,6 +42,9 @@ const genAI = process.env.GEMINI_API_KEY
 const groq = process.env.GROQ_API_KEY
   ? new Groq({ apiKey: process.env.GROQ_API_KEY })
   : null;
+const ollamaBaseUrl = String(process.env.OLLAMA_BASE_URL || '').trim().replace(/\/+$/, '');
+const ollamaModel = process.env.OLLAMA_MODEL || 'qwen2.5:7b';
+const preferredAIProvider = String(process.env.AI_PROVIDER || '').trim().toLowerCase();
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Cache key com tenant (BUG-008 corrigido)
@@ -306,6 +309,17 @@ async function generateResponse(
     );
   }
 
+  if (preferredAIProvider === 'ollama') {
+    try {
+      const response = await generateWithOllama(userInput, history, effectiveSystemPrompt);
+      if (!skipCache) await cache.set(cacheKey, response, 3600);
+      logger.info(`[gemini] Resposta gerada pelo Ollama company=${cid}`);
+      return response;
+    } catch (error) {
+      logger.warn(`[gemini] Ollama falhou (${error.message}), usando provedores configurados...`);
+    }
+  }
+
   try {
     if (groq) {
       logger.info(`[gemini] Groq company=${cid}...`);
@@ -363,6 +377,14 @@ async function generateResponse(
 }
 
 async function generateWithoutCache(userInput, history) {
+  if (preferredAIProvider === 'ollama') {
+    try {
+      return await generateWithOllama(userInput, history, botConfig.systemPrompt);
+    } catch (error) {
+      logger.warn('[gemini] Ollama falhou: ' + error.message);
+    }
+  }
+
   try {
     if (groq) {
       return await generateWithGroq(
@@ -398,6 +420,35 @@ async function generateWithoutCache(userInput, history) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Providers
 // ═══════════════════════════════════════════════════════════════════════════
+
+async function generateWithOllama(userInput, history, systemPrompt) {
+  if (!ollamaBaseUrl) throw new Error('OLLAMA_BASE_URL nao configurada');
+
+  const endpoint = `${ollamaBaseUrl.endsWith('/v1') ? ollamaBaseUrl : `${ollamaBaseUrl}/v1`}/chat/completions`;
+  const messages = [
+    { role: 'system', content: systemPrompt || botConfig.systemPrompt },
+    ...history.map((item) => ({ role: item.role, content: item.content })),
+    { role: 'user', content: userInput },
+  ];
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: ollamaModel,
+      messages,
+      temperature: 0.4,
+      max_tokens: 500,
+      stream: false,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${JSON.stringify(data.error || data).slice(0, 300)}`);
+  }
+  const text = data.choices?.[0]?.message?.content?.trim();
+  if (!text) throw new Error('Ollama retornou resposta vazia');
+  return text;
+}
 
 async function generateWithGroq(userInput, history, systemPrompt) {
   const messages = [

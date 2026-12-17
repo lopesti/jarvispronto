@@ -18,6 +18,34 @@ function readKeys(pluralVar, singularVar) {
 }
 
 const clients = [];
+const ollamaBaseUrl = String(process.env.OLLAMA_BASE_URL || '').trim().replace(/\/+$/, '');
+
+if (ollamaBaseUrl) {
+    clients.push({
+        id: 'ollama-local',
+        generate: async (messages) => {
+            const endpoint = `${ollamaBaseUrl.endsWith('/v1') ? ollamaBaseUrl : `${ollamaBaseUrl}/v1`}/chat/completions`;
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+                    messages,
+                    temperature: 0.9,
+                    max_tokens: 120,
+                    stream: false,
+                }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(`Ollama HTTP ${response.status}: ${JSON.stringify(data.error || data).slice(0, 300)}`);
+            }
+            const text = data.choices?.[0]?.message?.content?.trim();
+            if (!text) throw new Error('Ollama retornou resposta vazia');
+            return text;
+        },
+    });
+}
 
 readKeys('GROQ_API_KEYS', 'GROQ_API_KEY').forEach((key, i) => {
     const groq = new Groq({ apiKey: key });
@@ -78,11 +106,14 @@ function nextClient(skipId) {
 async function generate(messages) {
     if (!clients.length) {
         throw new Error(
-            'Nenhuma chave de IA configurada. Defina GROQ_API_KEY(S) e/ou GEMINI_API_KEY(S) no .env do simulador.'
+            'Nenhum provedor de IA configurado. Defina OLLAMA_BASE_URL, GROQ_API_KEY(S) e/ou GEMINI_API_KEY(S).'
         );
     }
 
-    const first = nextClient();
+    const preferred = String(process.env.AI_PROVIDER || '').trim().toLowerCase();
+    const first = preferred
+        ? clients.find((client) => client.id === preferred || client.id.startsWith(`${preferred}-`)) || nextClient()
+        : nextClient();
     try {
         return await first.generate(messages);
     } catch (err) {
