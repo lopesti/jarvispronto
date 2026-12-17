@@ -1,4 +1,5 @@
-﻿require('dotenv').config();
+﻿
+require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
@@ -34,26 +35,45 @@ app.post('/api/run', async (req, res) => {
         maxTurns = 6,
     } = req.body || {};
 
-    const company = Number(companyId);
+    const allCompanies = String(companyId).toLowerCase() === 'all';
 
-    if (!Number.isInteger(company) || company < 4 || company > 23) {
+    const companyIds = allCompanies
+        ? Array.from({ length: 20 }, (_, i) => i + 4)
+        : [Number(companyId)];
+
+    const isValidCompanyId = (id) =>
+        Number.isInteger(id) && (id === 2 || (id >= 4 && id <= 23));
+
+    if (companyIds.some((id) => !isValidCompanyId(id))) {
         return res.status(400).json({
-            error: 'Selecione uma empresa de demonstração válida.'
+            error: 'Selecione uma empresa válida.'
         });
     }
 
-    const qty = Math.min(Math.max(parseInt(quantity, 10) || 1, 1), 200);
+    // Lote completo limitado a 5 conversas por empresa.
+    const qty = Math.min(
+        Math.max(parseInt(quantity, 10) || 1, 1),
+        allCompanies ? 5 : 200
+    );
+
     const turns = Math.min(Math.max(parseInt(maxTurns, 10) || 1, 1), 20);
-    const pacing = Math.min(Math.max(parseInt(pacingMs, 10) || 500, 300), 15000);
+
+    // Intervalo mínimo mais conservador no lote completo.
+    const pacing = Math.min(
+        Math.max(parseInt(pacingMs, 10) || 1500, allCompanies ? 1500 : 300),
+        15000
+    );
 
     try {
         const status = await orchestrator.start(io, {
-            companyId: company,
+            companyIds,
             quantity: qty,
             personaIds,
             pacingMs: pacing,
             maxTurns: turns,
+            companyPauseMs: 5000,
         });
+
         res.json(status);
     } catch (err) {
         res.status(409).json({ error: err.message });

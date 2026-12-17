@@ -157,10 +157,13 @@ services:
       dockerfile: Dockerfile
     container_name: jarvis-simulator
     restart: unless-stopped
-    env_file:
-      - ./jarvis-simulator/.env
     environment:
+      INTERNAL_SIM_TOKEN: ${INTERNAL_SIM_TOKEN:?INTERNAL_SIM_TOKEN must be set in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       JARVIS_INTERNAL_URL: http://api:3000/internal
+      PORT: 4000
     ports:
       - "4000:4000"
     depends_on:

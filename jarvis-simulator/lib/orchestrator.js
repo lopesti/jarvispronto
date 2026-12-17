@@ -12,11 +12,15 @@ const jarvisApi = axios.create({
     headers: { 'x-internal-token': INTERNAL_TOKEN },
 });
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fakeJid(seed) {
     const n = String(900000000 + (seed % 99999999)).padStart(9, '0');
     return `5511${n}@s.whatsapp.net`;
+}
+
+function isValidCompanyId(id) {
+    return Number.isInteger(id) && (id === 2 || (id >= 4 && id <= 23));
 }
 
 class Orchestrator {
@@ -29,7 +33,12 @@ class Orchestrator {
 
         return {
             id: this.run.id,
-            companyId: this.run.companyId,
+            companyId: this.run.currentCompanyId,
+            companyIds: this.run.companyIds,
+            currentCompanyId: this.run.currentCompanyId,
+            companiesTotal: this.run.companyIds.length,
+            companiesCompleted: this.run.companiesCompleted,
+            currentCompanyIndex: this.run.currentCompanyIndex,
             status: this.run.status,
             startedAt: this.run.startedAt,
             conversations: Array.from(this.run.conversations.values()),
@@ -42,27 +51,47 @@ class Orchestrator {
         }
     }
 
-    async start(io, { quantity, personaIds, pacingMs, maxTurns, companyId }) {
+    async start(io, {
+        quantity,
+        personaIds,
+        pacingMs,
+        maxTurns,
+        companyIds,
+        companyPauseMs = 5000,
+    }) {
         if (this.run && ['running', 'stopping'].includes(this.run.status)) {
-            throw new Error('Já existe uma simulação rodando. Pare antes de iniciar outra.');
+            throw new Error('Já existe uma simulação em andamento.');
         }
 
         if (!INTERNAL_TOKEN) {
-            throw new Error('INTERNAL_SIM_TOKEN não configurado');
+            throw new Error('INTERNAL_SIM_TOKEN não configurado.');
         }
 
-        companyId = Number(companyId);
+        if (!Array.isArray(companyIds) || companyIds.length === 0) {
+            throw new Error('Nenhuma empresa selecionada.');
+        }
 
-        if (!Number.isInteger(companyId) || companyId < 4 || companyId > 23) {
-            throw new Error('Selecione uma empresa de demonstração válida.');
+        const ids = [...new Set(companyIds.map(Number))];
+
+        if (ids.some((id) => !isValidCompanyId(id))) {
+            throw new Error('Lista de empresas inválida.');
+        }
+
+        const personas = pickPersonas(personaIds);
+
+        if (!personas || personas.length === 0) {
+            throw new Error('Nenhuma persona disponível.');
         }
 
         const runId = 'run_' + Date.now();
-        const personas = pickPersonas(personaIds);
 
         this.run = {
             id: runId,
-            companyId,
+            companyId: ids[0],
+            currentCompanyId: ids[0],
+            companyIds: ids,
+            currentCompanyIndex: 0,
+            companiesCompleted: 0,
             status: 'running',
             startedAt: new Date().toISOString(),
             conversations: new Map(),
@@ -70,31 +99,105 @@ class Orchestrator {
 
         io.emit('run:started', this.getStatus());
 
-        const tasks = Array.from({ length: quantity }, (_, i) =>
-            this.runConversation(
-                io,
-                runId,
-                companyId,
-                i,
-                personas[i % personas.length],
-                { pacingMs, maxTurns }
-            )
-        );
-
-        Promise.allSettled(tasks).then(() => {
+        this.executeRun(io, runId, {
+            quantity,
+            personas,
+            pacingMs,
+            maxTurns,
+            companyPauseMs,
+        }).catch((err) => {
             if (this.run && this.run.id === runId) {
-                this.run.status = 'done';
+                this.run.status = 'error';
                 io.emit('run:finished', this.getStatus());
             }
+            console.error('[simulator] Erro na fila:', err.message);
         });
 
         return this.getStatus();
     }
 
-    async runConversation(io, runId, companyId, index, persona, { pacingMs, maxTurns }) {
-        const jid = fakeJid(Date.now() + index * 7919);
+    async executeRun(io, runId, options) {
+        const {
+            quantity,
+            personas,
+            pacingMs,
+            maxTurns,
+            companyPauseMs,
+        } = options;
 
-        let produto;
+        let globalIndex = 0;
+
+        for (let companyIndex = 0;
+            companyIndex < this.run.companyIds.length;
+            companyIndex += 1) {
+
+            if (!this.run || this.run.id !== runId || this.run.status === 'stopping') {
+                break;
+            }
+
+            const companyId = this.run.companyIds[companyIndex];
+
+            this.run.currentCompanyId = companyId;
+            this.run.currentCompanyIndex = companyIndex + 1;
+            this.run.companyId = companyId;
+
+            io.emit('run:progress', this.getStatus());
+
+            console.log(`[simulator] Empresa ${companyId}: iniciando`);
+
+            // Uma conversa por vez, sem concorrência entre tenants.
+            for (let i = 0; i < quantity; i += 1) {
+                if (!this.run || this.run.id !== runId || this.run.status === 'stopping') {
+                    break;
+                }
+
+                const persona = personas[globalIndex % personas.length];
+
+                await this.runConversation(
+                    io,
+                    runId,
+                    companyId,
+                    globalIndex,
+                    persona,
+                    { pacingMs, maxTurns }
+                );
+
+                globalIndex += 1;
+
+                if (i < quantity - 1 &&
+                    this.run &&
+                    this.run.status === 'running') {
+                    await sleep(pacingMs);
+                }
+            }
+
+            if (this.run.status === 'stopping') {
+                break;
+            }
+
+            this.run.companiesCompleted += 1;
+            io.emit('run:progress', this.getStatus());
+
+            console.log(`[simulator] Empresa ${companyId}: concluída`);
+
+            if (companyIndex < this.run.companyIds.length - 1) {
+                await sleep(companyPauseMs);
+            }
+        }
+
+        if (this.run && this.run.id === runId) {
+            this.run.status =
+                this.run.status === 'stopping' ? 'stopped' : 'done';
+
+            io.emit('run:finished', this.getStatus());
+        }
+    }
+
+    async runConversation(io, runId, companyId, index, persona, {
+        pacingMs,
+        maxTurns,
+    }) {
+        const jid = fakeJid(Date.now() + index * 7919);
 
         const convo = {
             jid,
@@ -110,22 +213,28 @@ class Orchestrator {
         this.run.conversations.set(jid, convo);
         io.emit('conversation:update', { runId, jid, convo });
 
+        const atualizar = () => {
+            io.emit('conversation:update', { runId, jid, convo });
+        };
+
+        let produto;
+
         try {
             produto = await pickRandomProduto(companyId);
 
             if (!produto || !produto.id) {
-                throw new Error('Produto retornado sem identificador válido');
+                throw new Error('Produto sem identificador válido.');
             }
 
             convo.produto = produto.nome || produto.name || 'Produto';
             convo.productId = Number(produto.id);
 
             if (!Number.isInteger(convo.productId) || convo.productId <= 0) {
-                throw new Error('Identificador do produto inválido');
+                throw new Error('Identificador do produto inválido.');
             }
         } catch (err) {
             convo.status = 'erro-produto: ' + err.message;
-            io.emit('conversation:update', { runId, jid, convo });
+            atualizar();
             return;
         }
 
@@ -135,27 +244,34 @@ class Orchestrator {
                 companyId,
             });
         } catch (err) {
-            convo.status = 'erro-reset: ' + (err.response?.data?.error || err.message);
-            io.emit('conversation:update', { runId, jid, convo });
+            convo.status = 'erro-reset: ' +
+                (err.response?.data?.error || err.message);
+            atualizar();
             return;
         }
 
         const history = [];
 
         for (let turn = 0; turn < maxTurns; turn += 1) {
-            if (!this.run || this.run.id !== runId || this.run.status === 'stopping') {
+            if (!this.run ||
+                this.run.id !== runId ||
+                this.run.status === 'stopping') {
                 convo.status = 'parado';
-                io.emit('conversation:update', { runId, jid, convo });
+                atualizar();
                 break;
             }
 
             let customerText;
 
             try {
-                customerText = await generateCustomerReply(persona, history, produto);
+                customerText = await generateCustomerReply(
+                    persona,
+                    history,
+                    produto
+                );
             } catch (err) {
                 convo.status = 'erro-persona: ' + err.message;
-                io.emit('conversation:update', { runId, jid, convo });
+                atualizar();
                 break;
             }
 
@@ -171,8 +287,9 @@ class Orchestrator {
 
                 jarvisText = data.response;
             } catch (err) {
-                convo.status = 'erro-jarvis: ' + (err.response?.data?.error || err.message);
-                io.emit('conversation:update', { runId, jid, convo });
+                convo.status = 'erro-jarvis: ' +
+                    (err.response?.data?.error || err.message);
+                atualizar();
                 break;
             }
 
@@ -191,25 +308,24 @@ class Orchestrator {
                 at: new Date().toISOString(),
             });
 
-            io.emit('conversation:update', { runId, jid, convo });
+            atualizar();
 
-            // Histórico no formato esperado pelos providers:
-            // user = mensagem do cliente
-            // assistant = resposta da IA
             history.push({ role: 'user', content: customerText });
 
             if (jarvisText) {
                 history.push({ role: 'assistant', content: jarvisText });
             }
 
-            await sleep(pacingMs);
+            if (turn < maxTurns - 1) {
+                await sleep(pacingMs);
+            }
         }
 
         if (convo.status === 'em andamento') {
             convo.status = 'concluída';
         }
 
-        io.emit('conversation:update', { runId, jid, convo });
+        atualizar();
     }
 }
 

@@ -49,13 +49,17 @@ readKeys('GEMINI_API_KEYS', 'GEMINI_API_KEY').forEach((key, i) => {
                     role: m.role === 'assistant' ? 'model' : 'user',
                     parts: [{ text: m.content }],
                 })),
-                systemInstruction: systemMsg ? systemMsg.content : undefined,
+                systemInstruction: systemMsg ? { parts: [{ text: systemMsg.content }] } : undefined,
             });
             const result = await chat.sendMessage(lastMsg.content);
             return result.response.text().trim();
         },
     });
 });
+
+clients.sort((a, b) =>
+    Number(a.id.startsWith('groq-')) - Number(b.id.startsWith('groq-'))
+);
 
 let cursor = 0;
 function nextClient(skipId) {
