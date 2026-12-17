@@ -5,10 +5,16 @@ const { pickRandomProduto } = require('./produtos');
 
 const JARVIS_URL = process.env.JARVIS_INTERNAL_URL || 'http://api:3000/internal';
 const INTERNAL_TOKEN = process.env.INTERNAL_SIM_TOKEN;
+const AI_PROVIDER = String(process.env.AI_PROVIDER || '').trim().toLowerCase();
+const defaultJarvisTimeoutMs = AI_PROVIDER === 'ollama' ? 120000 : 20000;
+const configuredJarvisTimeoutMs = Number.parseInt(process.env.JARVIS_TIMEOUT_MS || '', 10);
+const jarvisTimeoutMs = Number.isInteger(configuredJarvisTimeoutMs) && configuredJarvisTimeoutMs >= 1000
+    ? Math.min(configuredJarvisTimeoutMs, 300000)
+    : defaultJarvisTimeoutMs;
 
 const jarvisApi = axios.create({
     baseURL: JARVIS_URL,
-    timeout: 20000,
+    timeout: jarvisTimeoutMs,
     headers: { 'x-internal-token': INTERNAL_TOKEN },
 });
 

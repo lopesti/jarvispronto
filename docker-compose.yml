@@ -171,6 +171,7 @@ services:
       AI_PROVIDER: ${AI_PROVIDER:-groq}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      JARVIS_TIMEOUT_MS: ${JARVIS_TIMEOUT_MS:-}
       JARVIS_INTERNAL_URL: http://api:3000/internal
       PORT: 4000
     ports:
