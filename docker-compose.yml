@@ -1,3 +1,4 @@
+
 services:
   nginx:
     image: nginx:1.27-alpine
@@ -38,6 +39,10 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      ENABLE_INTERNAL_ROUTES: "1"
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       PORT: 3000
       TRUST_PROXY: "1"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env}
@@ -53,6 +58,9 @@ services:
       - jarvis_auth:/app/auth_info_jarvis
       - jarvis_logs:/app/logs
       - jarvis_data:/app/data
+      - ./scripts:/app/scripts
+      - ./bot_volumetrao.json:/app/bot_volumetrao.json:ro
+      - ./engine:/app/engine
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,6 +80,9 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env}
       PGHOST: postgres
       PGPORT: 5432
@@ -94,6 +105,9 @@ services:
       - jarvis_auth:/app/auth_info_jarvis
       - jarvis_logs:/app/logs
       - jarvis_data:/app/data
+      - ./scripts:/app/scripts
+      - ./bot_volumetrao.json:/app/bot_volumetrao.json:ro
+      - ./engine:/app/engine
     depends_on:
       postgres:
         condition: service_healthy
@@ -149,10 +163,17 @@ services:
       dockerfile: Dockerfile
     container_name: jarvis-simulator
     restart: unless-stopped
-    env_file:
-      - ./jarvis-simulator/.env
     environment:
+      INTERNAL_SIM_TOKEN: ${INTERNAL_SIM_TOKEN:?INTERNAL_SIM_TOKEN must be set in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      JARVIS_TIMEOUT_MS: ${JARVIS_TIMEOUT_MS:-}
       JARVIS_INTERNAL_URL: http://api:3000/internal
+      PORT: 4000
     ports:
       - "4000:4000"
     depends_on:
